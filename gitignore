@@ -1,0 +1,20 @@
+# Secrets - set these in Streamlit Community Cloud > App settings > Secrets, never commit them
+.streamlit/secrets.toml
+.env
+
+# Client / trade data must never reach git
+*.xlsx
+*.xls
+*.csv
+*.tsv
+
+# Audit logs
+audit*.log
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
