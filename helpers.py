@@ -291,6 +291,54 @@ def unit_hint(total_crores: float, unit: str):
     return None
 
 
+RUPEES_PER_CRORE = 10_000_000
+
+
+def format_inr(value, decimals: int = 2) -> str:
+    """Indian digit grouping: 588700000 -> '58,87,00,000.00'. Blank for missing/non-finite values."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(number):
+        return ""
+    sign = "-" if number < 0 else ""
+    text = f"{abs(number):.{decimals}f}"
+    whole, _, frac = text.partition(".")
+    if len(whole) > 3:
+        head, tail = whole[:-3], whole[-3:]
+        pairs = []
+        while len(head) > 2:
+            pairs.insert(0, head[-2:])
+            head = head[:-2]
+        if head:
+            pairs.insert(0, head)
+        whole = ",".join(pairs) + "," + tail
+    if sign and float(text) == 0:
+        sign = ""  # avoid '-0.00'
+    return f"{sign}{whole}.{frac}" if decimals else f"{sign}{whole}"
+
+
+def sort_trades(df: pd.DataFrame) -> pd.DataFrame:
+    """Alphabetical by Symbol within each Strategy (case-insensitive, stable). Keeps the original index."""
+    cols = [c for c in ("Strategy", "Symbol") if c in df.columns]
+    if not cols:
+        return df
+    return df.sort_values(cols, key=lambda s: s.astype(str).str.strip().str.upper(), kind="stable")
+
+
+# Detail-table sizing (Streamlit's default grid row height is ~35px)
+TABLE_ROW_PX = 35
+TABLE_HEADER_PX = 36
+TABLE_MIN_ROWS = 3
+
+
+def detail_table_height(n_rows: int) -> int:
+    """Pixel height that shows every row; CSS then caps it at the browser window height."""
+    rows = max(int(n_rows), TABLE_MIN_ROWS)
+    return TABLE_HEADER_PX + rows * TABLE_ROW_PX + 4
+
+
 # ---------------------------------------------------------------------
 # HTML tables (every cell is escaped before it reaches unsafe_allow_html)
 # ---------------------------------------------------------------------
@@ -335,7 +383,7 @@ def generate_copyable_table(df: pd.DataFrame) -> str:
     html_out += '<th style="text-align: left; padding: 6px 15px 6px 8px; border: 1px solid #CBD5E1; font-weight: bold;">Strategy</th>'
     html_out += '<th style="text-align: left; padding: 6px 15px 6px 8px; border: 1px solid #CBD5E1; font-weight: bold;">Symbol</th>'
     html_out += '<th style="text-align: right; padding: 6px 15px 6px 8px; border: 1px solid #CBD5E1; font-weight: bold;">Qty</th>'
-    html_out += '<th style="text-align: right; padding: 6px 15px 6px 8px; border: 1px solid #CBD5E1; font-weight: bold;">Value</th>'
+    html_out += '<th style="text-align: right; padding: 6px 15px 6px 8px; border: 1px solid #CBD5E1; font-weight: bold;">Value (Cr)</th>'
     html_out += '</tr></thead><tbody>'
 
     for _, row in df.iterrows():
