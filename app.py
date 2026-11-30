@@ -17,8 +17,11 @@ from helpers import (
     is_valid_symbol,
     load_lot_sizes,
     load_trade_data,
+    VALUE_UNITS,
     parse_excel_paste,
     sha256_hex,
+    to_crores,
+    unit_hint,
 )
 
 # =====================================================================
@@ -146,7 +149,7 @@ def end_session(reason):
 
 def clear_session_data():
     """Drop uploaded/parsed data but stay signed in."""
-    keep = {"sid", "user", "auth_ok", "session_logged", "last_active", "signout_btn", "clear_btn"}
+    keep = {"sid", "user", "auth_ok", "session_logged", "last_active", "signout_btn", "clear_btn", "value_unit"}
     gen = st.session_state.get("gen", 0) + 1
     for key in list(st.session_state.keys()):
         if key not in keep:
@@ -246,6 +249,13 @@ with st.sidebar:
             lot_dict = lot_entry["result"]
     else:
         release_slot("lot")
+    st.radio(
+        "Value unit in net-position file",
+        list(VALUE_UNITS),
+        key="value_unit",
+        help="The unit of the BuyValue/SellValue columns in the broker file. 'Value (Cr)' is calculated from this.",
+        on_change=lambda: audit("value_unit_changed", unit=st.session_state["value_unit"]),
+    )
     st.divider()
     st.markdown("<div style='text-align:center; font-size: 11px; color:#A0A0A0;'>Churn Dashboard v20.0</div>", unsafe_allow_html=True)
 
@@ -346,6 +356,7 @@ with tab1:
         elif not df.empty:
 
             st.markdown("### Consolidated Summary")
+            unit_note = st.empty()
             summary_placeholder = st.empty()
 
             st.markdown("### Detailed Trade Execution View")
@@ -413,7 +424,11 @@ with tab1:
                 else:
                     summary['BPS'] = 0.0
 
-                summary['Value (Cr)'] = summary['Value'] / 10000000
+                value_unit = st.session_state.get("value_unit", "Crores")
+                summary['Value (Cr)'] = to_crores(summary['Value'], value_unit)
+                hint = unit_hint(float(summary['Value (Cr)'].sum()), value_unit)
+                if hint:
+                    unit_note.warning(hint)
                 summary['Value (USD - Mil)'] = summary['Value (Cr)'] / 8.6
 
                 summary = summary[['Strategy', 'Qty', 'Value', 'Value (Cr)', 'Value (USD - Mil)', 'BPS']]
