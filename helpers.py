@@ -261,6 +261,37 @@ def load_trade_data(data: bytes) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------
+# Value units
+# ---------------------------------------------------------------------
+# Multiplier that converts one unit of the file's value column into crores.
+# 1 crore = 100 lakh = 10,000,000 rupees.
+VALUE_UNITS = {"Crores": 1.0, "Lakhs": 0.01, "Rupees": 1e-7}
+
+
+def to_crores(values, unit: str):
+    """Convert a value column (Series or number) from the file's unit into crores."""
+    if unit not in VALUE_UNITS:
+        raise ValueError(f"Unknown value unit: {unit!r}")
+    return values * VALUE_UNITS[unit]
+
+
+def unit_hint(total_crores: float, unit: str):
+    """Return a warning if the chosen unit looks wrong for the data, else None.
+
+    Heuristic only: it never changes numbers, it just prompts the user to double-check the setting.
+    """
+    if not math.isfinite(total_crores) or total_crores <= 0:
+        return None
+    if unit == "Rupees" and total_crores < 0.01:
+        return ("Total value is under 0.01 Cr with the unit set to Rupees. "
+                "If the file's Value column is already in Crores, switch the unit in the sidebar.")
+    if unit in ("Crores", "Lakhs") and total_crores > 1_000_000:
+        return ("Total value is above 10 lakh crore with the unit set to "
+                f"{unit}. If the file's Value column is in Rupees, switch the unit in the sidebar.")
+    return None
+
+
+# ---------------------------------------------------------------------
 # HTML tables (every cell is escaped before it reaches unsafe_allow_html)
 # ---------------------------------------------------------------------
 def generate_html_table(df: pd.DataFrame) -> str:
