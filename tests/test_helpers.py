@@ -18,7 +18,10 @@ from helpers import (
     load_trade_data,
     neutralize_formula,
     parse_excel_paste,
+    detail_table_height,
+    format_inr,
     safe_text,
+    sort_trades,
     to_crores,
     unit_hint,
 )
@@ -194,3 +197,38 @@ def test_unit_hint_flags_likely_wrong_unit_only():
     assert unit_hint(5e7, "Crores") and "Rupees" in unit_hint(5e7, "Crores")
     assert unit_hint(25.0, "Crores") is None and unit_hint(25.0, "Rupees") is None
     assert unit_hint(0.0, "Rupees") is None and unit_hint(float("nan"), "Crores") is None
+
+
+# ----------------------------- Indian formatting / sorting / sizing -----------------------------
+@pytest.mark.parametrize("value,expected", [
+    (588_700_000, "58,87,00,000.00"),
+    (12_345_678.5, "1,23,45,678.50"),
+    (1234, "1,234.00"),
+    (123, "123.00"),
+    (0, "0.00"),
+    (-1_234_567, "-12,34,567.00"),
+    (-0.001, "0.00"),
+    (99_999.999, "1,00,000.00"),
+    (58.87 * 10_000_000, "58,87,00,000.00"),   # float noise from Cr x 1e7 must not leak
+    (float("nan"), ""), (None, ""), ("abc", ""),
+])
+def test_format_inr(value, expected):
+    assert format_inr(value) == expected
+
+
+def test_sort_trades_alphabetical_within_strategy_keeps_index():
+    df = pd.DataFrame({"Strategy": ["RA", "FA", "RA", "FA"], "Symbol": ["titan", "BEL", "ALKEM", "abb"]}, index=[10, 11, 12, 13])
+    out = sort_trades(df)
+    assert list(zip(out["Strategy"], out["Symbol"])) == [("FA", "abb"), ("FA", "BEL"), ("RA", "ALKEM"), ("RA", "titan")]
+    assert list(out.index) == [13, 11, 12, 10]
+    assert sort_trades(pd.DataFrame({"x": [2, 1]}))["x"].tolist() == [2, 1]
+
+
+def test_detail_table_height_grows_with_rows_and_has_minimum():
+    assert detail_table_height(0) == detail_table_height(3)
+    assert detail_table_height(100) - detail_table_height(99) == 35
+
+
+def test_copyable_table_header_states_crores():
+    out = generate_copyable_table(pd.DataFrame({"Strategy": ["FA"], "Symbol": ["ABB"], "Qty": [1], "Value": ["1.35"]}))
+    assert ">Value (Cr)</th>" in out
