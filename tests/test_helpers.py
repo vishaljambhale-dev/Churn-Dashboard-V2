@@ -19,6 +19,8 @@ from helpers import (
     neutralize_formula,
     parse_excel_paste,
     safe_text,
+    to_crores,
+    unit_hint,
 )
 
 
@@ -168,3 +170,27 @@ def test_audit_file_handler_writes_lines(tmp_path):
     lines = path.read_text().strip().splitlines()
     assert [json.loads(l)["event"] for l in lines] == ["session_start", "logout"]
     logging.getLogger("test.audit.file").handlers.clear()
+
+
+# ----------------------------- value units -----------------------------
+@pytest.mark.parametrize("unit,raw,expected", [("Crores", 25.0, 25.0), ("Lakhs", 2500.0, 25.0), ("Rupees", 250_000_000.0, 25.0)])
+def test_to_crores(unit, raw, expected):
+    assert to_crores(pd.Series([raw]), unit).iloc[0] == pytest.approx(expected)
+
+
+def test_crore_data_treated_as_rupees_gives_the_reported_zero():
+    # Regression for the reported bug: a file already in Cr, divided by 1e7, displays as 0.00
+    assert f"{to_crores(pd.Series([25.0]), 'Rupees').iloc[0]:.2f}" == "0.00"
+    assert f"{to_crores(pd.Series([25.0]), 'Crores').iloc[0]:.2f}" == "25.00"
+
+
+def test_unknown_unit_raises():
+    with pytest.raises(ValueError):
+        to_crores(pd.Series([1.0]), "Dollars")
+
+
+def test_unit_hint_flags_likely_wrong_unit_only():
+    assert unit_hint(0.0000025, "Rupees") and "Crores" in unit_hint(0.0000025, "Rupees")
+    assert unit_hint(5e7, "Crores") and "Rupees" in unit_hint(5e7, "Crores")
+    assert unit_hint(25.0, "Crores") is None and unit_hint(25.0, "Rupees") is None
+    assert unit_hint(0.0, "Rupees") is None and unit_hint(float("nan"), "Crores") is None
