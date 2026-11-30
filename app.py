@@ -17,9 +17,13 @@ from helpers import (
     is_valid_symbol,
     load_lot_sizes,
     load_trade_data,
+    RUPEES_PER_CRORE,
     VALUE_UNITS,
+    detail_table_height,
+    format_inr,
     parse_excel_paste,
     sha256_hex,
+    sort_trades,
     to_crores,
     unit_hint,
 )
@@ -32,10 +36,11 @@ st.set_page_config(page_title="Dashboard", layout="wide", initial_sidebar_state=
 st.markdown("""
     <style>
     .block-container {
-        padding-top: 1.5rem !important;
-        padding-bottom: 2rem !important;
+        padding-top: 1rem !important;
+        padding-bottom: 1rem !important;
     }
-    h1 { font-family: 'Segoe UI', sans-serif; padding-bottom: 0px; margin-bottom: 10px; color: white !important;}
+    h1 { font-family: 'Segoe UI', sans-serif; padding-bottom: 0px; margin-bottom: 4px; color: white !important;}
+    h3 { padding-top: 0.4rem !important; padding-bottom: 0.2rem !important; margin-bottom: 0 !important; }
     .stNumberInput input, .stTextInput input, .stTextArea textarea {
         color: #FFFFFF !important;
         font-weight: 600;
@@ -54,12 +59,13 @@ st.markdown("""
         color: white !important;
         font-weight: bold !important;
         border: none !important;
-        margin-top: 25px !important;
         transition: 0.2s;
     }
     .stButton > button:hover {
         background-color: #1E3A8A !important;
     }
+    /* Only the inline "Add" buttons need pushing down to line up with the inputs beside them */
+    .st-key-fa_add_wrap button, .st-key-ra_add_wrap button { margin-top: 25px !important; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -354,10 +360,19 @@ with tab1:
         if df.empty and client_filter and not trade_entry["error"]:
             st.warning(f"No trades found for Client Code containing '{client_filter}'.")
         elif not df.empty:
+            df = sort_trades(df)  # alphabetical by Symbol within each Strategy
+            value_unit = st.session_state.get("value_unit", "Crores")
 
-            st.markdown("### Consolidated Summary")
-            unit_note = st.empty()
-            summary_placeholder = st.empty()
+            # Summary and Client Order Update side by side; both are filled after the editor below,
+            # because they depend on BPS edits made in it.
+            top_left, top_right = st.columns([1.35, 1], gap="medium")
+            with top_left:
+                st.markdown("### Consolidated Summary")
+                unit_note = st.empty()
+                summary_placeholder = st.empty()
+            with top_right:
+                st.markdown("### Client Order Update")
+                client_placeholder = st.empty()
 
             st.markdown("### Detailed Trade Execution View")
             cols_to_keep = ['ClientCode', 'Strategy', 'Symbol', 'Buy_Month', 'BuyQty', 'BuyLot', 'Buypx', 'BuyValue', 'Sell_Month', 'SellQty', 'SellLot', 'Sellpx', 'SellValue', 'Div', 'BPS', 'Tally']
@@ -372,37 +387,42 @@ with tab1:
                 if col in display_df.columns:
                     detail_col_config[col] = st.column_config.NumberColumn(format="%.2f")
 
-            edited_df = st.data_editor(
-                display_df,
-                disabled=disabled_columns,
-                use_container_width=True,
-                hide_index=True,
-                column_config=detail_col_config,
-                key="trade_details_editor"
+            # Screen-fit table: the box is tall enough for every row, but CSS caps it at the browser
+            # window height, so small files show in full and large files fill the screen with the
+            # header pinned while rows scroll. Adapts to any monitor size.
+            # Fallback if a Streamlit update breaks this: drop the container and use height="content".
+            st.markdown(
+                "<style>.st-key-detail_box { max-height: calc(100vh - 100px) !important; }</style>",
+                unsafe_allow_html=True,
             )
+            with st.container(height=detail_table_height(len(display_df)), border=False, key="detail_box"):
+                edited_df = st.data_editor(
+                    display_df,
+                    disabled=disabled_columns,
+                    use_container_width=True,
+                    height="stretch",
+                    hide_index=True,
+                    column_config=detail_col_config,
+                    key="trade_details_editor"
+                )
             log_bps_edits(display_df, edited_df, trade_entry["sha"])
 
-            # --- CLIENT ORDER UPDATE TABLE (HTML COPYABLE) ---
-            st.markdown("### Client Order Update")
+            # --- CLIENT ORDER UPDATE TABLE (HTML COPYABLE, values in crores) ---
             req_update_cols = ['Strategy', 'Symbol', 'BuyQty', 'BuyValue']
             act_update_cols = [c for c in req_update_cols if c in edited_df.columns]
 
-            order_update_df = edited_df[act_update_cols].copy()
+            order_update_df = sort_trades(edited_df[act_update_cols].copy())
             order_update_df.rename(columns={'BuyQty': 'Qty', 'BuyValue': 'Value'}, inplace=True)
-
-            sort_cols = [c for c in ['Strategy', 'Symbol'] if c in order_update_df.columns]
-            if sort_cols:
-                order_update_df.sort_values(by=sort_cols, ascending=[True]*len(sort_cols), inplace=True)
 
             copy_df = order_update_df.copy()
             if 'Qty' in copy_df.columns:
                 copy_df['Qty'] = pd.to_numeric(copy_df['Qty'], errors='coerce').fillna(0).astype(int)
             if 'Value' in copy_df.columns:
-                copy_df['Value'] = pd.to_numeric(copy_df['Value'], errors='coerce').fillna(0)
-                copy_df['Value'] = copy_df['Value'].map("{:,.2f}".format) # Adds commas for clean readability
+                copy_df['Value'] = to_crores(pd.to_numeric(copy_df['Value'], errors='coerce').fillna(0), value_unit)
+                copy_df['Value'] = copy_df['Value'].map(format_inr)  # crores, Indian grouping, 2 decimals
 
             # Render the Compact HTML table (all cells are escaped inside generate_copyable_table)
-            st.markdown(generate_copyable_table(copy_df), unsafe_allow_html=True)
+            client_placeholder.markdown(generate_copyable_table(copy_df), unsafe_allow_html=True)
 
             # Audit once per distinct view (file + filter + number of BPS edits), not on every rerun
             render_key = (trade_entry["sha"], client_filter, st.session_state.get("bps_edits", 0))
@@ -424,20 +444,20 @@ with tab1:
                 else:
                     summary['BPS'] = 0.0
 
-                value_unit = st.session_state.get("value_unit", "Crores")
                 summary['Value (Cr)'] = to_crores(summary['Value'], value_unit)
                 hint = unit_hint(float(summary['Value (Cr)'].sum()), value_unit)
                 if hint:
                     unit_note.warning(hint)
+                # Rupee value derived from the file's value column (option 1B), shown with Indian grouping
+                summary['Value (₹)'] = (summary['Value (Cr)'] * RUPEES_PER_CRORE).map(format_inr)
                 summary['Value (USD - Mil)'] = summary['Value (Cr)'] / 8.6
 
-                summary = summary[['Strategy', 'Qty', 'Value', 'Value (Cr)', 'Value (USD - Mil)', 'BPS']]
+                summary = summary[['Strategy', 'Qty', 'Value (₹)', 'Value (Cr)', 'Value (USD - Mil)', 'BPS']]
 
-                # Use native Streamlit formatting for Summary (fixes alignment completely)
+                # Value (₹) is text (Streamlit can't do lakh/crore grouping natively); the rest stay numeric
                 summary_placeholder.dataframe(
                     summary,
                     column_config={
-                        "Value": st.column_config.NumberColumn(format="%.2f"),
                         "Value (Cr)": st.column_config.NumberColumn(format="%.2f"),
                         "Value (USD - Mil)": st.column_config.NumberColumn(format="%.2f"),
                         "BPS": st.column_config.NumberColumn(format="%.2f")
@@ -475,7 +495,7 @@ with tab2:
                 f_c3.text_input("LOT SIZE", value=lot_display, disabled=True, key=f"fa_lot_lock_{sym_val}")
                 calc_lots = int(np.floor(qty_val / auto_lot)) if auto_lot > 0 else 0
                 f_c4.markdown(f"<div style='font-size:11px; font-weight:600; color:#A0A0A0; margin-bottom:5px; margin-top:2px;'>TOTAL LOTS</div><div style='color:white; font-weight:bold; font-size: 16px; margin-top: 10px;'>{calc_lots}</div>", unsafe_allow_html=True)
-                f_c5.button("Add", key="fa_add_btn", on_click=add_fa_single, use_container_width=True)
+                f_c5.container(key="fa_add_wrap").button("Add", key="fa_add_btn", on_click=add_fa_single, use_container_width=True)
 
     with col_ra:
         ra_card = st.container(border=True)
@@ -498,6 +518,6 @@ with tab2:
                 r_c3.text_input("LOT SIZE", value=rlot_display, disabled=True, key=f"ra_lot_lock_{rsym_val}")
                 rcalc_lots = int(np.floor(rqty_val / r_auto_lot)) if r_auto_lot > 0 else 0
                 r_c4.markdown(f"<div style='font-size:11px; font-weight:600; color:#A0A0A0; margin-bottom:5px; margin-top:2px;'>TOTAL LOTS</div><div style='color:white; font-weight:bold; font-size: 16px; margin-top: 10px;'>{rcalc_lots}</div>", unsafe_allow_html=True)
-                r_c5.button("Add", key="ra_add_btn", on_click=add_ra_single, use_container_width=True)
+                r_c5.container(key="ra_add_wrap").button("Add", key="ra_add_btn", on_click=add_ra_single, use_container_width=True)
 
 st.markdown("<div style='height: 100px; width: 100%;'></div>", unsafe_allow_html=True)
